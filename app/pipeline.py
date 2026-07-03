@@ -1,0 +1,211 @@
+"""
+FILE PATH: SmartSpray/app/pipeline.py
+
+PURPOSE:
+    This file defines the SmartSpray processing pipeline.
+    It ties individual modules together in the correct sequence.
+
+    The pipeline is invoked by calling run_pipeline(survey_id).
+    Each stage calls the relevant module's service layer directly
+    (not through HTTP) to avoid unnecessary network overhead when
+    running the full pipeline in a single process.
+
+    As new modules are completed, they are added to this file.
+    Future module placeholders are clearly marked but contain NO code.
+
+CURRENT PIPELINE STAGES:
+    Stage 1 — Field Survey (Module 1):   surveys table lookup
+    Stage 2 — Plant Detection (Module 2): YOLOv8 inference + DB write
+
+FUTURE STAGES (placeholders — NOT IMPLEMENTED):
+    Stage 3 — Disease Classification (Module 3)
+    Stage 4 — Severity Estimation     (Module 4)
+    Stage 5 — Spatial Mapping         (Module 5)
+    Stage 6 — Treatment Decision      (Module 6)
+    Stage 7 — Resource Optimization   (Module 7)
+    Stage 8 — Mission Planning        (Module 8)
+    Stage 9 — Drone Command Generation (Module 9)
+
+INPUT:
+    survey_id: string — e.g. "survey_001"
+
+OUTPUT:
+    A Python dict containing results from every completed stage.
+    Incomplete stages are noted with {"status": "not_implemented"}.
+
+DEPENDENCIES:
+    - app.db: shared database connection
+    - app.detection.detector: Module 2 detector singleton
+    - app.detection.identity_resolver: Module 2 ID assignment
+    - app.detection.router: Module 2 DB helpers
+"""
+
+import logging
+import sqlite3
+from pathlib import Path
+
+from app.db import get_connection
+from app.detection.detector import get_detector
+from app.detection.identity_resolver import resolve_survey_detections
+from app.detection.router import (
+    VALID_IMAGE_SUFFIXES,
+    _ensure_detections_table,
+    _save_detections,
+)
+
+logger = logging.getLogger("pipeline")
+
+# Where survey images live (same as Module 1 and router.py)
+IMAGES_ROOT = Path("data/images")
+
+
+def run_pipeline(survey_id: str) -> dict:
+    """
+    Run all completed pipeline stages for a given survey_id.
+
+    This is the single entry point for processing a complete survey
+    from raw images to (eventually) drone commands.
+
+    Args:
+        survey_id: The survey identifier, e.g. "survey_001".
+                   Must correspond to an existing folder under data/images/
+                   and a row in the surveys table (created by Module 1).
+
+    Returns:
+        A dict with the combined output of all completed stages.
+        Example (after Modules 1 and 2 are done):
+        {
+            "survey_id": "survey_001",
+            "stage_1_survey": {"status": "found", "num_images": 5, ...},
+            "stage_2_detection": {"status": "success", "plants_detected": 63, ...},
+            "stage_3_classification": {"status": "not_implemented"},
+            ...
+        }
+
+    Raises:
+        ValueError: if the survey_id doesn't exist in the database.
+    """
+    pipeline_result = {"survey_id": survey_id}
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 1 — FIELD SURVEY (Module 1)
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Module 1 is responsible for creating the survey record.
+    # Here we just confirm the survey exists before running any further stages.
+    logger.info(f"[Pipeline] Stage 1: Verifying survey '{survey_id}'")
+
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT survey_id, crop, field_size, num_images, created_at FROM surveys WHERE survey_id = ?",
+            (survey_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        raise ValueError(
+            f"Survey '{survey_id}' not found in the database. "
+            f"Register it first using POST /survey/register (Module 1)."
+        )
+
+    pipeline_result["stage_1_survey"] = {
+        "status": "found",
+        "survey_id": row[0],
+        "crop": row[1],
+        "field_size": row[2],
+        "num_images": row[3],
+        "created_at": row[4]
+    }
+
+    logger.info(f"[Pipeline] Stage 1 complete: survey found ({row[3]} images registered)")
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 2 — PLANT DETECTION (Module 2)
+    # ═══════════════════════════════════════════════════════════════════════════
+    logger.info(f"[Pipeline] Stage 2: Running plant detection for '{survey_id}'")
+
+    survey_folder = IMAGES_ROOT / survey_id
+    image_files = sorted([
+        f for f in survey_folder.iterdir()
+        if f.suffix.lower() in VALID_IMAGE_SUFFIXES
+    ]) if survey_folder.exists() else []
+
+    if not image_files:
+        pipeline_result["stage_2_detection"] = {
+            "status": "skipped",
+            "reason": f"No images found in {survey_folder}"
+        }
+    else:
+        detector = get_detector()
+
+        per_image_results = []
+        for img_path in image_files:
+            try:
+                raw = detector.detect(img_path)
+                per_image_results.append((img_path.name, raw))
+            except Exception as e:
+                logger.warning(f"[Pipeline] Skipped {img_path.name}: {e}")
+                per_image_results.append((img_path.name, []))
+
+        resolved = resolve_survey_detections(per_image_results)
+
+        conn = get_connection()
+        try:
+            _ensure_detections_table(conn)
+            _save_detections(conn, survey_id, resolved["all_detections"])
+        finally:
+            conn.close()
+
+        pipeline_result["stage_2_detection"] = {
+            "status": "success",
+            "images_processed": len(image_files),
+            "plants_detected": resolved["total_plants"],
+            "all_detections": resolved["all_detections"]
+        }
+
+        logger.info(
+            f"[Pipeline] Stage 2 complete: {resolved['total_plants']} plants detected "
+            f"across {len(image_files)} images"
+        )
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 3 — DISEASE CLASSIFICATION (Module 3) — NOT IMPLEMENTED YET
+    # ═══════════════════════════════════════════════════════════════════════════
+    # When Module 3 is built, replace this placeholder with:
+    #   from app.classification.service import classify_survey
+    #   pipeline_result["stage_3_classification"] = classify_survey(survey_id)
+    pipeline_result["stage_3_classification"] = {"status": "not_implemented"}
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 4 — SEVERITY ESTIMATION (Module 4) — NOT IMPLEMENTED YET
+    # ═══════════════════════════════════════════════════════════════════════════
+    pipeline_result["stage_4_severity"] = {"status": "not_implemented"}
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 5 — SPATIAL MAPPING (Module 5) — NOT IMPLEMENTED YET
+    # ═══════════════════════════════════════════════════════════════════════════
+    pipeline_result["stage_5_spatial_mapping"] = {"status": "not_implemented"}
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 6 — TREATMENT DECISION (Module 6) — NOT IMPLEMENTED YET
+    # ═══════════════════════════════════════════════════════════════════════════
+    pipeline_result["stage_6_treatment_decision"] = {"status": "not_implemented"}
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 7 — RESOURCE OPTIMIZATION (Module 7) — NOT IMPLEMENTED YET
+    # ═══════════════════════════════════════════════════════════════════════════
+    pipeline_result["stage_7_resource_optimization"] = {"status": "not_implemented"}
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 8 — MISSION PLANNING (Module 8) — NOT IMPLEMENTED YET
+    # ═══════════════════════════════════════════════════════════════════════════
+    pipeline_result["stage_8_mission_planning"] = {"status": "not_implemented"}
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 9 — DRONE COMMAND GENERATION (Module 9) — NOT IMPLEMENTED YET
+    # ═══════════════════════════════════════════════════════════════════════════
+    pipeline_result["stage_9_drone_commands"] = {"status": "not_implemented"}
+
+    logger.info(f"[Pipeline] All available stages complete for survey '{survey_id}'")
+    return pipeline_result

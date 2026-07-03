@@ -1,0 +1,39 @@
+"""
+app/db.py
+
+The single point of contact between SmartSpray and its SQLite database.
+"""
+
+import sqlite3
+from pathlib import Path
+
+# Path(__file__) = the location of THIS file (app/db.py) on your disk.
+# .resolve() turns it into a full, unambiguous path.
+# .parent.parent walks up two folders: app/ -> SmartSpray/
+# This means the database file always lands in the same place,
+# no matter which folder you happen to run a command from.
+BASE_DIR = Path(__file__).resolve().parent.parent
+DB_PATH = BASE_DIR / "database" / "smartspray.db"
+SCHEMA_PATH = BASE_DIR / "database" / "schema.sql"
+
+
+def get_connection() -> sqlite3.Connection:
+    """
+    Opens the database file. If smartspray.db doesn't exist yet,
+    sqlite3.connect() creates it automatically — empty, with no tables.
+    """
+    return sqlite3.connect(DB_PATH)
+
+
+def init_db() -> None:
+    """
+    Makes sure every table in schema.sql actually exists in the database.
+    Safe to call every single time the app starts, because schema.sql
+    uses "CREATE TABLE IF NOT EXISTS" — it will never delete your data.
+    """
+    connection = get_connection()
+    with open(SCHEMA_PATH, "r") as schema_file:
+        schema_sql = schema_file.read()
+    connection.executescript(schema_sql)   # runs the whole SQL file at once
+    connection.commit()                     # saves the change permanently
+    connection.close()                      # always close what you open
