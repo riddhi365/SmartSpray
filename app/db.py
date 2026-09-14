@@ -38,5 +38,8 @@ def init_db() -> None:
     # Module 4 severity columns/table (idempotent; also asserted at runtime).
     from app.severity.database import ensure_severity_table
     ensure_severity_table(connection)
+    # Module 5 spatial mapping tables (idempotent; also asserted at runtime).
+    from app.spatial_mapping.database import ensure_spatial_tables
+    ensure_spatial_tables(connection)
     connection.commit()                     # saves the change permanently
     connection.close()                      # always close what you open

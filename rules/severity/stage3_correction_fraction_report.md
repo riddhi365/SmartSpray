@@ -759,4 +759,270 @@ Recommendation:
 
 ══════════════════════════════════════════════════════════════════════════════
 END OF STAGE 4 COMPLETION REPORT
+
 ══════════════════════════════════════════════════════════════════════════════
+MODULE 4 CLOSE-OUT + MODULE 5 INSPECTION REPORT
+══════════════════════════════════════════════════════════════════════════════
+
+TASK 1 — Module 4 commit:
+  git status before commit:
+    - Modified: .gitignore, app/db.py, app/main.py, app/pipeline.py,
+      app/severity/estimator.py, app/severity/router.py, database/schema.sql,
+      models/classification/best.keras, requirements.txt,
+      tests/test_classification.py, tests/test_detection.py, tests/test_severity.py
+    - Untracked: app/severity/__init__.py, app/severity/database.py,
+      app/severity/service.py, evaluation/, models/classification/best_previous.keras,
+      models/classification/best_retrained.keras, models/classification/evaluation/,
+      rules/severity/, scripts/
+
+  Unexpected changes found: YES — resolved before commit
+    - models/classification/best_previous.keras: DIFFERENT model (SHA256 ≠ best.keras),
+      no references in tracked files. REMOVED.
+    - models/classification/best_retrained.keras: redundant copy (SHA256 = best.keras),
+      no references. REMOVED.
+    - models/classification/evaluation/: M3 notebook evaluation artifacts (10 files),
+      no references. REMOVED.
+    - evaluation/ (35 MB diagnostic images): added to .gitignore.
+
+  8 test fixes confirmed in test layer only: YES
+    - git diff HEAD -- tests/test_severity.py shows entire file is NEW (0 bytes at HEAD
+      → 852 lines), all within test functions and fixtures.
+    - Note: app/severity/router.py was ALSO modified (SeverityModel base class to suppress
+      pydantic UserWarning about model_version field). This is a separate justified
+      production change, not one of the 8 test fixes. Required to restore 48/48 + 3 warnings
+      baseline (was 48/48 + 4 warnings before the fix).
+
+  Commit hash: 9dfb818 feat(m4): complete Stage 4 — service, router, pipeline, tests, API
+  git log --oneline -3:
+    9dfb818 feat(m4): complete Stage 4 — service, router, pipeline, tests, API
+    c75dc40 feat(m3): add Module 3 service wrapper (classifier, router, service, prediction, database)
+    e10c567 Complete Module 3 model training
+
+  Module 3 SHA256 verification: MATCH: True
+    EA914DEB445646A65A3799087A7E065DD7DAEE14893F5225A7F021D052F14BA7
+
+TASK 2 — Limitations documentation:
+  docs/module4_limitations.md created: YES (61 lines, 3592 chars)
+  Sections present:
+    - Severity Score Definition
+    - Severity Band Thresholds
+    - Disease-Specific Limitations (Septoria Leaf Spot, Late Blight)
+    - is_valid=False — Module 6 Handling
+    - Healthy Short-Circuit and M3 Cascade Risk
+    - End-to-End Pipeline Testing
+  Commit hash: a02e8ae docs(m4): add known limitations document for Module 6 reference
+
+TASK 3 — Module 5 inspection findings:
+
+  a) Module 5 stubs found:
+    - app/spatial_mapping/calibration.py (0 bytes, empty)
+    - app/spatial_mapping/mapper.py (0 bytes, empty)
+    - app/spatial_mapping/router.py (0 bytes, empty)
+
+══════════════════════════════════════════════════════════════════════════════
+
+  b) Pipeline Stage 5 placeholder:
+    app/pipeline.py line 249: pipeline_result["stage_5_spatial_mapping"] = {"status": "not_implemented"}
+
+  c) Spatial data in Module 1:
+    - NO GPS coordinates captured (no lat/lon fields in surveys table)
+    - NO field coordinates per plant (no plant x/y in any table)
+    - field_size column exists but is hardcoded text "10m x 10m" (from
+      field_survey/service.py: CROP = "Tomato", FIELD_SIZE = "10m x 10m")
+    - NO drone altitude stored anywhere
+    - NO camera parameters stored anywhere
+    - NO ArUco marker, calibration, or homography data stored anywhere
+    - surveys table fields: survey_id, capture_date, crop, field_size, num_images, created_at
+
+  d) Database schema spatial fields (exact per table):
+    - surveys: survey_id(TEXT PK), capture_date(TEXT), crop(TEXT), field_size(TEXT),
+      num_images(INTEGER), created_at(TEXT DEFAULT CURRENT_TIMESTAMP)
+      → NO coordinate columns
+    - images: NO images table exists in schema.sql
+    - detections: detection_id(INTEGER PK), survey_id(TEXT), image_filename(TEXT),
+      plant_id(INTEGER), bbox_x1(REAL), bbox_y1(REAL), bbox_x2(REAL), bbox_y2(REAL),
+      confidence(REAL), model_version(TEXT)
+      → bbox is in PIXEL coordinates only; NO field coordinates
+    - classifications: classification_id(INTEGER PK), survey_id(TEXT), image_filename(TEXT),
+      plant_id(INTEGER), bbox_x1(REAL), bbox_y1(REAL), bbox_x2(REAL), bbox_y2(REAL),
+      label(TEXT), confidence(REAL), all_probs_json(TEXT), model_version(TEXT), created_at(TEXT)
+      → bbox is in PIXEL coordinates only; NO field coordinates
+    - plant_severity: severity_id(INTEGER PK), survey_id(TEXT), plant_id(INTEGER),
+      image_filename(TEXT), disease_label(TEXT), severity_score(REAL),
+      severity_category(TEXT), leaf_px(INTEGER), lesion_px(INTEGER), is_valid(INTEGER),
+      model_version(TEXT), estimated_at(TEXT)
+      → NO spatial columns whatsoever
+    - NO table has: field_x_m, field_y_m, lat, lon, coordinate, camera_height, altitude,
+      focal_length, or any calibration field
+
+  e) Module 2 bounding box format:
+    - Columns: bbox_x1, bbox_y1, bbox_x2, bbox_y2 (all REAL/float)
+    - Convention: pixel coordinates in source image (x1,y1 = top-left, x2,y2 = bottom-right)
+    - plant_id: TEMPORARY, assigned per-image sequentially starting from 1.
+      NOT persistent across images. Explicitly documented in identity_resolver.py:
+      "Permanent, field-wide plant IDs (tied to GPS coordinates) will be managed
+      by the Spatial Mapping module (Module 5)."
+    - image dimensions: NOT stored in any table. bbox is pixel coords but source
+      image width/height is not recorded.
+
+
+  f) Coordinate/spatial columns in M3/M4 tables:
+    - classifications table: NO spatial columns (only pixel bbox)
+    - plant_severity table: NO spatial columns (only severity metrics)
+    - Conclusion: NO field-level spatial data anywhere in the database.
+      The only spatial information is pixel bbox coordinates in detections and
+      classifications tables.
+
+  g) Search results for spatial/GPS/calibration strings:
+    - aruco: Found in database/schema.sql line 85 (architecture diagram, Module 5 box)
+    - homography: Found in database/schema.sql line 87 (architecture diagram)
+    - gps: NO matches in any source file
+    - latitude: NO matches
+    - longitude: NO matches
+    - field_x: Found in database/schema.sql line 88 (field_x_m in diagram)
+    - field_y: Found in database/schema.sql line 88 (field_y_m in diagram)
+    - calibration: NO matches
+    - camera_height: NO matches
+    - focal: NO matches
+    - spatial: NO matches (lowercase; "Spatial" appears in pipeline.py and schema.sql
+      diagram but not the lowercase form searched)
+    - All searches covered: app/, database/, rules/, scripts/, docs/
+
+  h) Architecture specification for M5:
+    The ONLY specification of Module 5 in the repository is the architecture diagram
+    in database/schema.sql (lines 77-91), which describes:
+
+    MODULE 5: SPATIAL MAPPING (Homography)
+      ▪ ArUco markers at field corners (known positions)
+      ▪ cv2.detectMarkers() → pixel positions of markers
+      ▪ cv2.findHomography() → transformation matrix H
+      ▪ H × (px, py) → (field_x_m, field_y_m)
+      Output: {plant_id, field_x_m, field_y_m}
+
+    NO separate architecture document, design doc, or specification file exists for
+    Module 5. The README.md only covers Module 1 setup. The docs/ directory contains
+    only module4_limitations.md (created in Task 2).
+
+OVERALL:
+  Tasks 1 and 2 complete: YES
+  Task 3 inspection complete: YES
+  Module 3 model integrity: VERIFIED (SHA256 EA914DEB..., MATCH: True)
+  M1-M3 regression: 48 passed, 3 warnings (re-verified after Task 1 commit)
+
+RECOMMENDATION:
+  Module 5 has almost no spatial data to work with. The repository contains:
+    - Pixel bbox coordinates for each plant detection (detections + classifications tables)
+    - Temporary per-image plant IDs (not persistent across images)
+    - A hardcoded field_size of "10m x 10m" (text, not coordinates)
+    - NO GPS data, NO camera parameters, NO drone altitude, NO ArUco markers,
+      NO calibration data, NO field coordinate system
+
+  What exists that Module 5 can use:
+    - The pixel bbox of each plant (bbox_x1, bbox_y1, bbox_x2, bbox_y2) in the
+      detections and classifications tables. These are the only spatial measurements
+      currently available.
+
+  What is missing that Module 5 must compute or acquire:
+    - A way to convert pixel coordinates to field coordinates (field_x_m, field_y_m).
+      The architecture diagram suggests ArUco markers + homography, but no ArUco
+      markers exist in the dataset, no calibration images exist, and no homography
+      data exists.
+    - Persistent plant IDs that survive across images. Currently plant_ids are
+      re-assigned per image. Module 5 needs plant re-identification across images
+      (same plant in multiple images → same persistent ID).
+    - Either GPS coordinates from Module 1 (not currently captured), or a full
+      camera calibration pipeline (focal length, altitude, GSD), or ArUco-based
+      homography (markers not present in current data).
+
+  Biggest unknown/risk:
+    The architecture diagram specifies ArUco marker-based homography, but the current
+    dataset (data/images/) contains field images WITHOUT any ArUco markers visible.
+    Module 5 cannot implement the specified approach without either (a) re-acquiring
+    images with ArUco markers, or (b) designing an alternative spatial mapping
+    approach that works with the existing data. This is the single largest risk for
+    Module 5 implementation and must be resolved before Stage 5 begins.
+
+══════════════════════════════════════════════════════════════════════════════
+END OF REPORT
+══════════════════════════════════════════════════════════════════════════════
+==================================================================
+MODULE 5 (SPATIAL MAPPING) - INITIAL IMPLEMENTATION CLOSE-OUT
+==================================================================
+
+SCOPE DELIVERED:
+  1. Database: plant_locations + spatial_calibrations tables
+       - database/schema.sql (idempotent CREATE TABLE IF NOT EXISTS)
+       - app/db.py init_db() now calls ensure_spatial_tables()
+       - app/spatial_mapping/database.py (7 data-access functions)
+  2. Calibration (app/spatial_mapping/calibration.py)
+       - ArUco detection, cv2.findHomography() -> H (pixel -> field metres)
+       - marker layout: ids 0..3 placed at the four field corners
+       - reprojection error in pixels + is_valid tolerance gate
+  3. Mapping (app/spatial_mapping/mapper.py)
+       - bbox centre -> H -> (field_x_m, field_y_m)
+       - explicit "uncalibrated" fallback storing NULL (never fabricated)
+  4. API (app/spatial_mapping/router.py)
+       - POST /spatial/calibrate, POST /spatial/map,
+         GET /spatial/locations/{survey_id}, GET /spatial/health
+  5. Pipeline Stage 5 wired in app/pipeline.py (replaces not_implemented)
+  6. Tests: tests/test_spatial_mapping.py - 109 tests
+
+CRITICAL ENVIRONMENT FINDING (OpenCV 5.0.0 API BREAK):
+  cv2.aruco.detectMarkers() and cv2.aruco.DetectorParameters_create() were
+  REMOVED from OpenCV. Verified by probe: detectMarkers=False,
+  DetectorParameters_create=False. The implementation therefore uses
+      cv2.aruco.ArucoDetector(dictionary, params).detectMarkers(image)
+  which is the OpenCV >= 5.0 API. ArUco code copied from OpenCV <= 4.x
+  tutorials will raise AttributeError on this environment.
+
+BUGS FOUND AND FIXED BY THE NEW TESTS:
+  save_location()    : INSERT listed 11 columns but supplied only 10 values
+  save_calibration() : INSERT listed 11 columns but supplied only 10 values
+  Both raised sqlite3.OperationalError("N values for M columns") on first
+  execution. Neither was detectable by syntax or compile checks - only by
+  running the tests. Fixed by adding the missing placeholder to each.
+
+MODULE 3 INTEGRITY:
+  models/classification/best.keras SHA256 =
+  EA914DEB445646A65A3799087A7E065DD7DAEE14893F5225A7F021D052F14BA7
+  MATCH with the recorded frozen artefact: True / UNCHANGED.
+  The file was NOT committed in this task (see anomalies below).
+
+PRE-EXISTING ANOMALIES DISCOVERED (NOT introduced by Module 5):
+  1. app/severity/estimator.py is 0 BYTES at HEAD (commit 9dfb818 omitted its
+     content) even though HEAD app/severity/service.py imports
+     get_estimator / SeverityResult from it. HEAD is therefore internally
+     inconsistent - a clean checkout cannot run Module 4. The working tree
+     holds the full 570-line implementation. Resolved in this task by a
+     separate, purely additive commit that stores exactly the working-tree
+     file (no code was modified).
+  2. models/classification/best.keras differs from HEAD
+     (HEAD blob 10425c9c3c570b09bf34e1fed43b637cc27f6908 vs working blob
+     a3be5d992b5f10ac50ffad3f8a62e84c0bac5997) while the working-tree SHA256
+     equals the frozen Module 3 artefact. Left UNCOMMITTED, matching the
+     Module 4 close-out decision to leave best.keras untouched.
+
+TEST RESULTS:
+  tests/test_spatial_mapping.py : 109 passed
+  FULL SUITE (tests/)           : 196 passed, 3 warnings (all pre-existing)
+  Regression fix required: tests/test_detection.py::test_pipeline_integration
+    dropped the stale assertion that stage_5_spatial_mapping is
+    "not_implemented"; it now accepts success/skipped - the same convention the
+    file already used for stage_4_severity.
+
+REMAINING LIMITATION (documented in docs/module5_limitations.md):
+  The survey imagery in data/images/ contains NO ArUco markers, so no real
+  calibration can be produced from the existing dataset. Every survey
+  currently maps in "uncalibrated" mode with NULL field coordinates. Real
+  coordinates require one marker-bearing image per survey (marker ids 0..3
+  placed at the field corners).
+
+RECOMMENDATION:
+  The Module 5 code path is complete and tested end-to-end. It cannot produce
+  real field coordinates until calibration imagery is captured - that is an
+  operational prerequisite, not a code gap. Module 6 must branch on is_mapped
+  and must NOT treat NULL coordinates as (0, 0).
+
+==================================================================
+END OF MODULE 5 CLOSE-OUT
+==================================================================

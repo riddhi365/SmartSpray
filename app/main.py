@@ -34,6 +34,10 @@ app.include_router(classification_router)
 from app.severity.router import router as severity_router
 app.include_router(severity_router)
 
+# Module 5 — Spatial Mapping
+from app.spatial_mapping.router import router as spatial_mapping_router
+app.include_router(spatial_mapping_router)
+
 
 
 

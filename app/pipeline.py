@@ -18,9 +18,9 @@ CURRENT PIPELINE STAGES:
     Stage 2 — Plant Detection (Module 2):  YOLOv8 inference + DB write
     Stage 3 — Disease Classification (Module 3): not implemented in pipeline yet
     Stage 4 — Severity Estimation (Module 4): OpenCV severity + DB write
+    Stage 5 — Spatial Mapping (Module 5):  ArUco homography + plant_locations write
 
 FUTURE STAGES (placeholders — NOT IMPLEMENTED):
-    Stage 5 — Spatial Mapping         (Module 5)
     Stage 6 — Treatment Decision      (Module 6)
     Stage 7 — Resource Optimization   (Module 7)
     Stage 8 — Mission Planning        (Module 8)
@@ -52,6 +52,7 @@ from app.detection.router import (
     _ensure_detections_table,
     _save_detections,
 )
+import app.spatial_mapping.mapper as spatial_mapper
 
 logger = logging.getLogger("pipeline")
 
@@ -244,9 +245,54 @@ def run_pipeline(survey_id: str) -> dict:
 
 
     # ═══════════════════════════════════════════════════════════════════════════
-    # STAGE 5 — SPATIAL MAPPING (Module 5) — NOT IMPLEMENTED YET
+    # STAGE 5 — SPATIAL MAPPING (Module 5)
     # ═══════════════════════════════════════════════════════════════════════════
-    pipeline_result["stage_5_spatial_mapping"] = {"status": "not_implemented"}
+    # Converts each plant's pixel bounding-box centre into field metres using a
+    # stored ArUco calibration and writes one plant_locations row per plant.
+    # If the survey has no valid calibration, every plant is recorded in
+    # 'uncalibrated' mode with NULL field coordinates (is_mapped = 0).
+    # Coordinates are never invented.
+
+    try:
+        location_records = spatial_mapper.map_survey(survey_id)
+        mapping_summary = spatial_mapper.summarise(location_records)
+        mapping_mode = location_records[0]["mapping_mode"]
+
+        pipeline_result["stage_5_spatial_mapping"] = {
+            "status": "success",
+            "mapping_mode": mapping_mode,
+            "calibration_id": location_records[0]["calibration_id"],
+            "total_plants": mapping_summary["total_plants"],
+            "mapped_plants": mapping_summary["mapped_plants"],
+            "unmapped_plants": mapping_summary["unmapped_plants"],
+            "results": [
+                {
+                    "plant_id": record["plant_id"],
+                    "field_x_m": record["field_x_m"],
+                    "field_y_m": record["field_y_m"],
+                    "is_mapped": record["is_mapped"],
+                }
+                for record in location_records
+            ],
+        }
+        logger.info(
+            f"[Pipeline] Stage 5 complete: {mapping_summary['total_plants']} plants, "
+            f"{mapping_summary['mapped_plants']} mapped, "
+            f"{mapping_summary['unmapped_plants']} unmapped, mode={mapping_mode}."
+        )
+
+    except ValueError as e:
+        logger.warning(f"[Pipeline] Stage 5 skipped: {e}")
+        pipeline_result["stage_5_spatial_mapping"] = {
+            "status": "skipped",
+            "reason": str(e),
+        }
+    except Exception as e:
+        logger.error(f"[Pipeline] Stage 5 failed: {e}", exc_info=True)
+        pipeline_result["stage_5_spatial_mapping"] = {
+            "status": "error",
+            "error": str(e),
+        }
 
     # ═══════════════════════════════════════════════════════════════════════════
     # STAGE 6 — TREATMENT DECISION (Module 6) — NOT IMPLEMENTED YET
