@@ -32,8 +32,11 @@ def init_db() -> None:
     uses "CREATE TABLE IF NOT EXISTS" — it will never delete your data.
     """
     connection = get_connection()
-    with open(SCHEMA_PATH, "r") as schema_file:
+    with open(SCHEMA_PATH, "r", encoding="utf-8") as schema_file:
         schema_sql = schema_file.read()
     connection.executescript(schema_sql)   # runs the whole SQL file at once
+    # Module 4 severity columns/table (idempotent; also asserted at runtime).
+    from app.severity.database import ensure_severity_table
+    ensure_severity_table(connection)
     connection.commit()                     # saves the change permanently
     connection.close()                      # always close what you open

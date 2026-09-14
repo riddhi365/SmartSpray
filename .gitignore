@@ -45,3 +45,5 @@ data/datasets/
 
 # Survey images (if they're large or private)
 data/images/
+
+evaluation/

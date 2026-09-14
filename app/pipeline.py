@@ -14,12 +14,12 @@ PURPOSE:
     Future module placeholders are clearly marked but contain NO code.
 
 CURRENT PIPELINE STAGES:
-    Stage 1 — Field Survey (Module 1):   surveys table lookup
-    Stage 2 — Plant Detection (Module 2): YOLOv8 inference + DB write
+    Stage 1 — Field Survey (Module 1):     surveys table lookup
+    Stage 2 — Plant Detection (Module 2):  YOLOv8 inference + DB write
+    Stage 3 — Disease Classification (Module 3): not implemented in pipeline yet
+    Stage 4 — Severity Estimation (Module 4): OpenCV severity + DB write
 
 FUTURE STAGES (placeholders — NOT IMPLEMENTED):
-    Stage 3 — Disease Classification (Module 3)
-    Stage 4 — Severity Estimation     (Module 4)
     Stage 5 — Spatial Mapping         (Module 5)
     Stage 6 — Treatment Decision      (Module 6)
     Stage 7 — Resource Optimization   (Module 7)
@@ -178,9 +178,70 @@ def run_pipeline(survey_id: str) -> dict:
     pipeline_result["stage_3_classification"] = {"status": "not_implemented"}
 
     # ═══════════════════════════════════════════════════════════════════════════
-    # STAGE 4 — SEVERITY ESTIMATION (Module 4) — NOT IMPLEMENTED YET
-    # ═══════════════════════════════════════════════════════════════════════════
-    pipeline_result["stage_4_severity"] = {"status": "not_implemented"}
+    # ═══ STAGE 4 — DISEASE SEVERITY ESTIMATION (Module 4) ══════════
+    logger.info(f"[Pipeline] Stage 4: Estimating severity for survey '{survey_id}'")
+    try:
+        from app.severity.service import estimate_survey
+        from app.severity import database
+        from app.severity.database import save_severity
+
+        severity_results = estimate_survey(survey_id)
+
+        conn = database.get_connection()
+        try:
+            for result in severity_results:
+                save_severity(
+                    conn=conn,
+                    survey_id=result.survey_id,
+                    plant_id=result.plant_id,
+                    severity_score=result.severity_score,
+                    severity_category=result.severity_category,
+                    leaf_px=result.leaf_px,
+                    lesion_px=result.lesion_px,
+                    is_valid=result.is_valid,
+                    model_version=result.model_version,
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+        valid_count = sum(1 for r in severity_results if r.is_valid)
+        invalid_count = sum(1 for r in severity_results if not r.is_valid)
+
+        pipeline_result["stage_4_severity"] = {
+            "status": "success",
+            "total_plants": len(severity_results),
+            "valid_estimates": valid_count,
+            "invalid_estimates": invalid_count,
+            "results": [
+                {
+                    "plant_id": r.plant_id,
+                    "disease_label": r.disease_label,
+                    "severity_score": r.severity_score,
+                    "severity_category": r.severity_category,
+                    "is_valid": r.is_valid,
+                }
+                for r in severity_results
+            ],
+        }
+        logger.info(
+            f"[Pipeline] Stage 4 complete: {len(severity_results)} plants, "
+            f"{valid_count} valid, {invalid_count} invalid."
+        )
+
+    except ValueError as e:
+        logger.warning(f"[Pipeline] Stage 4 skipped: {e}")
+        pipeline_result["stage_4_severity"] = {
+            "status": "skipped",
+            "reason": str(e),
+        }
+    except Exception as e:
+        logger.error(f"[Pipeline] Stage 4 failed: {e}", exc_info=True)
+        pipeline_result["stage_4_severity"] = {
+            "status": "error",
+            "error": str(e),
+        }
+
 
     # ═══════════════════════════════════════════════════════════════════════════
     # STAGE 5 — SPATIAL MAPPING (Module 5) — NOT IMPLEMENTED YET

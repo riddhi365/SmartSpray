@@ -431,6 +431,10 @@ class TestDetectEndpoint:
         assert result["stage_2_detection"]["status"] in ("success", "skipped")
 
         # Future stages must be present but not_implemented
-        for stage in ["stage_3_classification", "stage_4_severity",
-                      "stage_5_spatial_mapping", "stage_6_treatment_decision"]:
+        # Stage 3 and Stages 5+ must remain not_implemented.
+        # Stage 4 may be not_implemented (pre-integration) or skipped
+        # (implemented but no classifications in DB). Both are acceptable.
+        for stage in ["stage_3_classification", "stage_5_spatial_mapping",
+                      "stage_6_treatment_decision"]:
             assert result[stage]["status"] == "not_implemented"
+        assert result["stage_4_severity"]["status"] in ("not_implemented", "skipped")
