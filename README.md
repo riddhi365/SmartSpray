@@ -1,6 +1,6 @@
 # SmartSpray
 
-An AI-driven precision agriculture system that treats only infected
+An AI-driven precision agriculture system that treats only infected 
 tomato plants instead of spraying an entire field.
 
 Built one module at a time. Currently implemented:
